@@ -1,0 +1,418 @@
+# -*- coding: utf-8 -*-
+"""地合いデッキ用のデータ取得。docs/data.json を作る。
+
+取得元:
+  yfinance ... 株価指数・VIX・金利・ドル円・ETF・商品・騰落（構成銘柄の株価）
+  FRED     ... 米2年10年スプレッド・米M2・FRB資産（キー不要のCSV）
+  日銀API  ... 日本のM2（マネーストック）
+  data/external/*.csv ... 別システムで計算した値（任意。date,value の2列）
+一部の取得に失敗しても、取れた分だけで data.json を作る。
+失敗した項目は前回の値を引き継ぎ、status に記録する。
+"""
+import io
+import json
+import os
+import re
+import sys
+import time
+import datetime as dt
+
+import numpy as np
+import pandas as pd
+import requests
+import yfinance as yf
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(ROOT, "docs", "data.json")
+UA = {"User-Agent": "Mozilla/5.0 (market-deck)"}
+DAILY_YEARS = 5
+MONTHLY_YEARS = 15
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def retry(fn, tries=3, wait=5):
+    last = None
+    for i in range(tries):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            last = e
+            log(f"  再試行 {i + 1}/{tries}: {e}")
+            time.sleep(wait * (i + 1))
+    raise last
+
+
+def clean(s):
+    s = pd.Series(s).replace([np.inf, -np.inf], np.nan).dropna()
+    idx = pd.to_datetime(s.index)
+    if getattr(idx, "tz", None) is not None:
+        idx = idx.tz_localize(None)
+    s.index = idx
+    return s.sort_index()
+
+
+def pack(s, years, nd=3):
+    s = clean(s)
+    if s.empty:
+        raise ValueError("空のデータ")
+    s = s[s.index >= s.index.max() - pd.DateOffset(years=years)]
+    return {
+        "d": [d.strftime("%Y-%m-%d") for d in s.index],
+        "v": [round(float(x), nd) for x in s.values],
+    }
+
+
+def dev200(s):
+    s = clean(s)
+    return (s / s.rolling(200).mean() - 1) * 100
+
+
+# ---------------------------------------------------------------- yfinance
+def yf_close(tickers, period):
+    def go():
+        df = yf.download(tickers, period=period, interval="1d",
+                         auto_adjust=True, progress=False, threads=True)
+        if df is None or df.empty:
+            raise ValueError("yfinance: データなし")
+        close = df["Close"]
+        if isinstance(close, pd.Series):
+            close = close.to_frame(tickers[0])
+        close.index = pd.to_datetime(close.index).tz_localize(None)
+        return close
+    return retry(go)
+
+
+MARKET = {
+    "n225": "^N225", "t1306": "1306.T", "spx": "^GSPC", "vix": "^VIX",
+    "tnx": "^TNX", "usdjpy": "JPY=X", "hyg": "HYG", "ief": "IEF",
+    "wti": "CL=F", "gold": "GC=F", "copper": "HG=F",
+}
+
+
+def put(out, key, fn):
+    """1項目ずつ計算。失敗してもほかの項目は続ける。"""
+    try:
+        out[key] = fn()
+        log(f"  OK  {key} ({len(out[key]['d'])}点)")
+    except Exception as e:  # noqa: BLE001
+        log(f"  NG  {key}: {e}")
+
+
+def group_market():
+    out = {}
+    close = yf_close(list(MARKET.values()), f"{DAILY_YEARS + 2}y")
+    c = {k: close[v].dropna() for k, v in MARKET.items() if v in close.columns}
+
+    def need(*keys):
+        for k in keys:
+            if k not in c or c[k].empty:
+                raise ValueError(f"{MARKET[k]} が取れていません")
+
+    put(out, "n225", lambda: (need("n225"), pack(c["n225"], DAILY_YEARS, 1))[1])
+    put(out, "spx", lambda: (need("spx"), pack(c["spx"], DAILY_YEARS, 1))[1])
+    put(out, "n225_dev", lambda: (need("n225"), pack(dev200(c["n225"]), DAILY_YEARS, 2))[1])
+    put(out, "t1306_dev", lambda: (need("t1306"), pack(dev200(c["t1306"]), DAILY_YEARS, 2))[1])
+    put(out, "spx_dev", lambda: (need("spx"), pack(dev200(c["spx"]), DAILY_YEARS, 2))[1])
+    put(out, "vix", lambda: (need("vix"), pack(c["vix"], DAILY_YEARS, 2))[1])
+    put(out, "tnx", lambda: (need("tnx"), pack(c["tnx"], DAILY_YEARS, 3))[1])
+    put(out, "usdjpy", lambda: (need("usdjpy"), pack(c["usdjpy"], DAILY_YEARS, 2))[1])
+    put(out, "hyg_ief", lambda: (need("hyg", "ief"), pack(c["hyg"] / c["ief"], DAILY_YEARS, 4))[1])
+    # NT倍率は 日経平均 ÷ 1306（TOPIX連動ETFの価格で代用した概算）
+    put(out, "nt", lambda: (need("n225", "t1306"), pack(c["n225"] / c["t1306"], DAILY_YEARS, 3))[1])
+    put(out, "wti", lambda: (need("wti"), pack(c["wti"], DAILY_YEARS, 2))[1])
+    put(out, "gold", lambda: (need("gold"), pack(c["gold"], DAILY_YEARS, 1))[1])
+    put(out, "cugold", lambda: (need("copper", "gold"),
+                                pack(c["copper"] / c["gold"] * 1000, DAILY_YEARS, 3))[1])
+    return out
+
+
+# ------------------------------------------------------------------- FRED
+def fred(sid):
+    def go():
+        r = requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv",
+                         params={"id": sid}, headers=UA, timeout=60)
+        r.raise_for_status()
+        df = pd.read_csv(io.StringIO(r.text))
+        d = pd.to_datetime(df.iloc[:, 0])
+        v = pd.to_numeric(df.iloc[:, 1], errors="coerce")
+        return pd.Series(v.values, index=d).dropna()
+    return retry(go)
+
+
+def group_fred():
+    out = {}
+    put(out, "t10y2y", lambda: pack(fred("T10Y2Y"), DAILY_YEARS, 3))
+
+    def us_m2():
+        s = fred("M2SL")
+        return pack((s / s.shift(12) - 1) * 100, MONTHLY_YEARS, 2)
+    put(out, "us_m2_yoy", us_m2)
+    # WALCL は百万ドル単位。兆ドルに直す
+    put(out, "walcl", lambda: pack(fred("WALCL") / 1e6, 10, 3))
+    return out
+
+
+# -------------------------------------------------------------- 日本銀行API
+BOJ = "https://www.stat-search.boj.or.jp/api/v1"
+
+
+def boj_get(path, **params):
+    q = {"format": "json", "lang": "jp"}
+    q.update(params)
+    r = requests.get(f"{BOJ}/{path}", params=q, headers=UA, timeout=60)
+    r.raise_for_status()
+    js = r.json()
+    if js.get("STATUS") != 200:
+        raise ValueError(f"日銀API STATUS={js.get('STATUS')} {js.get('MESSAGE')}")
+    return js
+
+
+def boj_series(code, start="200501"):
+    js = boj_get("getDataCode", db="MD02", code=code, startDate=start)
+    rs = js.get("RESULTSET") or []
+    if not rs:
+        raise ValueError(f"系列 {code} が空")
+    v = rs[0]["VALUES"]
+    idx = pd.to_datetime([str(x) for x in v["SURVEY_DATES"]], format="%Y%m")
+    vals = [np.nan if x in (None, "") else float(x) for x in v["VALUES"]]
+    return pd.Series(vals, index=idx).dropna()
+
+
+def boj_m2_yoy():
+    # 既知のコード候補（前年比 → 実数）。どちらも駄目ならメタデータから探す
+    for code in ("MAM1YAM2M2MO", "MAM1NAM2M2MO"):
+        try:
+            s = boj_series(code)
+            yoy = s if abs(s.median()) < 50 else (s / s.shift(12) - 1) * 100
+            yoy = yoy.dropna()
+            if len(yoy) > 24 and abs(yoy.median()) < 50:
+                log(f"  日銀M2: コード {code} を使用")
+                return yoy
+        except Exception as e:  # noqa: BLE001
+            log(f"  日銀M2 {code}: {e}")
+    js = boj_get("getMetadata", db="MD02")
+    cands = []
+    for it in js.get("RESULTSET", []):
+        name = str(it.get("NAME_OF_TIME_SERIES", ""))
+        if "M2" in name and "CD" not in name and "M3" not in name:
+            cands.append((it.get("SERIES_CODE"), name))
+    for code, name in cands[:30]:
+        log(f"  候補: {code} {name}")
+    for code, name in cands:
+        if "前年比" in name and "平均残高" in name and "季節" not in name:
+            s = boj_series(code)
+            if len(s) > 24:
+                log(f"  日銀M2: メタデータから {code} を使用")
+                return s
+    raise ValueError("日本のM2の系列が見つかりません（ログの候補を確認）")
+
+
+def group_boj():
+    out = {}
+    put(out, "jp_m2_yoy", lambda: pack(boj_m2_yoy(), MONTHLY_YEARS, 2))
+    return out
+
+
+# ------------------------------------------------------ 騰落（構成銘柄から計算）
+def universe_jp():
+    cache = os.path.join(ROOT, "data", "jp_universe.txt")
+    try:
+        def go():
+            r = requests.get("https://indexes.nikkei.co.jp/nkave/index/component?idx=jpxnk400",
+                             headers=UA, timeout=60)
+            r.raise_for_status()
+            r.encoding = "utf-8"
+            return r.text
+        html = retry(go)
+        codes = sorted(set(re.findall(r"<td[^>]*>\s*(\d{3}[0-9A-Z])\s*</td>", html)))
+        if len(codes) >= 300:
+            with open(cache, "w", encoding="utf-8") as f:
+                f.write("\n".join(codes))
+            log(f"  日本の母集団: {len(codes)}銘柄（JPX日経400）")
+            return [c + ".T" for c in codes]
+        log(f"  日本の母集団が少なすぎます（{len(codes)}件）。保存済みの一覧を使います")
+    except Exception as e:  # noqa: BLE001
+        log(f"  日本の母集団の取得に失敗: {e}。保存済みの一覧を使います")
+    with open(cache, encoding="utf-8") as f:
+        return [c.strip() + ".T" for c in f if c.strip()]
+
+
+def universe_us():
+    cache = os.path.join(ROOT, "data", "us_universe.txt")
+    try:
+        def go():
+            r = requests.get("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies",
+                             headers=UA, timeout=60)
+            r.raise_for_status()
+            return r.text
+        html = retry(go)
+        tbl = pd.read_html(io.StringIO(html), match="Symbol")[0]
+        syms = sorted({str(x).strip().replace(".", "-") for x in tbl["Symbol"]})
+        if len(syms) >= 400:
+            with open(cache, "w", encoding="utf-8") as f:
+                f.write("\n".join(syms))
+            log(f"  米国の母集団: {len(syms)}銘柄（S&P500）")
+            return syms
+    except Exception as e:  # noqa: BLE001
+        log(f"  米国の母集団の取得に失敗: {e}。保存済みの一覧を使います")
+    with open(cache, encoding="utf-8") as f:
+        return [c.strip() for c in f if c.strip()]
+
+
+def breadth(tickers, batch=100):
+    frames = []
+    for i in range(0, len(tickers), batch):
+        part = tickers[i:i + batch]
+        try:
+            frames.append(yf_close(part, f"{DAILY_YEARS + 1}y"))
+            log(f"  取得 {min(i + batch, len(tickers))}/{len(tickers)}")
+        except Exception as e:  # noqa: BLE001
+            log(f"  バッチ失敗（{i}〜）: {e}")
+        time.sleep(2)
+    if not frames:
+        raise ValueError("株価が1件も取れませんでした")
+    px = pd.concat(frames, axis=1)
+    px = px.loc[:, px.notna().sum() > 200]
+    ret = px.pct_change(fill_method=None)
+    keep = ret.notna().sum(axis=1) >= 0.5 * px.shape[1]
+    adv = (ret > 0).sum(axis=1)[keep]
+    dec = (ret < 0).sum(axis=1)[keep]
+    line = (adv - dec).cumsum()
+    ratio = adv.rolling(25).sum() / dec.rolling(25).sum() * 100
+    return line, ratio, px.shape[1], len(tickers)
+
+
+def group_breadth(market):
+    out, cover = {}, {}
+    for region, uni_fn in (("jp", universe_jp), ("us", universe_us)):
+        try:
+            tickers = uni_fn()
+            line, ratio, n_ok, n_all = breadth(tickers)
+            put(out, f"{region}_ad_line", lambda: pack(line, DAILY_YEARS, 0))
+            put(out, f"{region}_ad_ratio", lambda: pack(ratio, DAILY_YEARS, 1))
+            cover[region] = {"ok": int(n_ok), "total": int(n_all)}
+        except Exception as e:  # noqa: BLE001
+            log(f"  NG  {region} 騰落: {e}")
+    return out, cover
+
+
+# ---------------------------------------------------------------- 季節性
+def season(ticker):
+    c = yf_close([ticker], "max").iloc[:, 0].dropna()
+    try:
+        m = c.resample("ME").last()
+    except ValueError:
+        m = c.resample("M").last()
+    r = m.pct_change().dropna() * 100
+    y = dt.date.today().year
+    r = r[(r.index.year >= y - 20) & (r.index.year < y)]  # 完結した直近20年
+    avg, up = [], []
+    for mo in range(1, 13):
+        x = r[r.index.month == mo]
+        avg.append(round(float(x.mean()), 2) if len(x) else None)
+        up.append(round(float((x > 0).mean() * 100), 0) if len(x) else None)
+    return {"avg": avg, "up": up, "years": int(r.index.year.nunique())}
+
+
+def group_season():
+    out = {}
+    for key, t in (("n225", "^N225"), ("spx", "^GSPC")):
+        try:
+            out[key] = season(t)
+            log(f"  OK  季節性 {key}")
+        except Exception as e:  # noqa: BLE001
+            log(f"  NG  季節性 {key}: {e}")
+    return out
+
+
+# ------------------------------------------------ 別システムの値（任意）
+def group_external():
+    out = {}
+    for key, fname, nd in (("jp_oversold", "oversold_ratio.csv", 1),
+                           ("jp_margin", "margin_ratio.csv", 2)):
+        path = os.path.join(ROOT, "data", "external", fname)
+        if not os.path.exists(path):
+            continue
+
+        def go(path=path, nd=nd):
+            df = pd.read_csv(path)
+            s = pd.Series(pd.to_numeric(df.iloc[:, 1], errors="coerce").values,
+                          index=pd.to_datetime(df.iloc[:, 0]))
+            return pack(s, DAILY_YEARS, nd)
+        put(out, key, go)
+    return out
+
+
+# -------------------------------------------------------------------- main
+EXPECTED = ["n225", "spx", "n225_dev", "t1306_dev", "spx_dev", "vix", "tnx", "usdjpy",
+            "hyg_ief", "nt", "wti", "gold", "cugold", "t10y2y", "us_m2_yoy", "walcl",
+            "jp_m2_yoy", "jp_ad_line", "jp_ad_ratio", "us_ad_line", "us_ad_ratio"]
+OPTIONAL = ["jp_oversold", "jp_margin"]
+
+
+def main():
+    try:
+        with open(OUT, encoding="utf-8") as f:
+            old = json.load(f)
+    except Exception:  # noqa: BLE001
+        old = {}
+    old_series = old.get("series", {})
+
+    series = {}
+    log("== 株価・金利・商品（yfinance）")
+    try:
+        series.update(group_market())
+    except Exception as e:  # noqa: BLE001
+        log(f"  NG  市場データ全体: {e}")
+    log("== FRED")
+    series.update(group_fred())
+    log("== 日本銀行API")
+    try:
+        series.update(group_boj())
+    except Exception as e:  # noqa: BLE001
+        log(f"  NG  日銀: {e}")
+    log("== 騰落（構成銘柄から計算）")
+    breadth_series, cover = group_breadth(series)
+    series.update(breadth_series)
+    log("== 季節性")
+    seas = group_season()
+    log("== 外部ファイル")
+    series.update(group_external())
+
+    status = {}
+    for k in EXPECTED + OPTIONAL:
+        if k in series:
+            status[k] = "ok"
+        elif k in old_series:
+            series[k] = old_series[k]
+            status[k] = "stale"
+        elif k in EXPECTED:
+            status[k] = "missing"
+    for k in ("n225", "spx"):
+        if k not in seas and k in old.get("season", {}):
+            seas[k] = old["season"][k]
+
+    jst = dt.datetime.now(dt.timezone(dt.timedelta(hours=9)))
+    doc = {
+        "updated": jst.strftime("%Y-%m-%d %H:%M JST"),
+        "status": status,
+        "cover": cover or old.get("cover", {}),
+        "season": seas,
+        "series": series,
+    }
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    with open(OUT, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
+
+    ok = sum(1 for v in status.values() if v == "ok")
+    bad = [k for k, v in status.items() if v != "ok"]
+    log(f"\n完了: 取得OK {ok} / 期待 {len(EXPECTED)}。未取得・古い項目: {bad}")
+    if ok < 5:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
