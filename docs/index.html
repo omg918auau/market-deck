@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>地合いデッキ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root{
+  --paper:#F1F4F7; --card:#FFFFFF; --ink:#16202B; --sub:#5A6774; --line:#D9DFE5;
+  --calm:#2B7A66; --warn:#B87A0A; --alert:#B03A2C; --none:#9AA5B0;
+  --calm-bg:#E3F1EC; --warn-bg:#F7EDD6; --alert-bg:#F6E0DC; --none-bg:#E8ECF0;
+  --c1:#1E3A5F; --c2:#2B7A66; --c3:#7E5CA8; --grid:#E3E8ED;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --paper:#0F1620; --card:#17212D; --ink:#E6ECF2; --sub:#9FACB9; --line:#2A3746;
+    --calm:#5CC2A5; --warn:#E3B04B; --alert:#EE7B6B; --none:#6F7E8D;
+    --calm-bg:#173A31; --warn-bg:#3D3112; --alert-bg:#43201B; --none-bg:#222E3B;
+    --c1:#8FB4E3; --c2:#6CC4A8; --c3:#C3A8E8; --grid:#243140;
+  }
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);
+  font-family:"Noto Sans JP","Hiragino Sans","Yu Gothic",Meiryo,sans-serif;
+  font-size:15px;line-height:1.65;font-feature-settings:"palt" 0;}
+.wrap{max-width:1080px;margin:0 auto;padding:20px 16px 56px}
+header{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:flex-end;justify-content:space-between;margin-bottom:14px}
+h1{font-size:22px;margin:0;font-weight:700;letter-spacing:.02em}
+.updated{color:var(--sub);font-size:13px}
+.range{display:flex;gap:4px}
+.range button{font:inherit;font-size:13px;padding:5px 12px;border:1px solid var(--line);background:var(--card);
+  color:var(--ink);border-radius:6px;cursor:pointer}
+.range button[aria-pressed="true"]{background:var(--c1);border-color:var(--c1);color:#fff}
+@media (prefers-color-scheme: dark){.range button[aria-pressed="true"]{color:#0F1620}}
+button:focus-visible,a:focus-visible{outline:2px solid var(--c1);outline-offset:2px}
+
+.summary{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:22px}
+.summary p{margin:0 0 10px;font-size:16px;font-weight:500}
+.strip{display:flex;flex-wrap:wrap;gap:4px}
+.strip a{width:26px;height:26px;border-radius:4px;display:block}
+.lv0{background:var(--calm)} .lv1{background:var(--warn)} .lv2{background:var(--alert)} .lvn{background:var(--none)}
+.legend{margin-top:10px;font-size:12.5px;color:var(--sub);display:flex;flex-wrap:wrap;gap:4px 14px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+
+section{margin-bottom:30px}
+h2{font-size:17px;margin:0 0 4px;font-weight:700}
+.lead{color:var(--sub);font-size:13px;margin:0 0 10px}
+.board{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:14px}
+.row{display:grid;grid-template-columns:74px 1fr auto;gap:2px 12px;padding:10px 14px;border-top:1px solid var(--line);align-items:center}
+.row:first-child{border-top:0}
+.pill{font-size:12px;font-weight:700;text-align:center;border-radius:5px;padding:2px 0}
+.pill.lv0{background:var(--calm-bg);color:var(--calm)} .pill.lv1{background:var(--warn-bg);color:var(--warn)}
+.pill.lv2{background:var(--alert-bg);color:var(--alert)} .pill.lvn{background:var(--none-bg);color:var(--sub)}
+.nm{font-weight:500}
+.nt{color:var(--sub);font-size:13px;grid-column:2}
+.val{text-align:right;font-variant-numeric:tabular-nums;font-weight:700;font-size:16px}
+.chg{color:var(--sub);font-size:12.5px;text-align:right;font-variant-numeric:tabular-nums;grid-column:3}
+.row .pill{grid-row:span 2}
+@media (max-width:560px){
+  .row{grid-template-columns:62px 1fr auto}
+  .row .pill{grid-row:span 3}
+  .nt{grid-column:2 / 4}
+  .chg{grid-column:2 / 4;text-align:left}
+}
+
+.charts{display:grid;grid-template-columns:1fr;gap:12px}
+@media (min-width:900px){.charts{grid-template-columns:1fr 1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px 10px}
+.card h3{font-size:14.5px;margin:0;font-weight:700}
+.card .sub{font-size:12.5px;color:var(--sub);margin:2px 0 8px}
+.cv{position:relative;height:210px}
+.seasonnote{font-size:13px;margin:8px 0 0}
+.warnbox{font-size:12.5px;color:var(--sub);border-left:3px solid var(--warn);padding:4px 10px;margin-top:8px}
+footer{font-size:12.5px;color:var(--sub);border-top:1px solid var(--line);padding-top:14px;margin-top:10px}
+footer p{margin:0 0 6px}
+#fail{color:var(--alert)}
+.empty{padding:40px 16px;text-align:center;color:var(--sub)}
+@media (prefers-reduced-motion: reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+  <header>
+    <div>
+      <h1>地合いデッキ</h1>
+      <div class="updated" id="updated">読み込み中…</div>
+    </div>
+    <div class="range" role="group" aria-label="チャートの表示期間" id="range"></div>
+  </header>
+  <div id="main"></div>
+</div>
+
+<script>
+(function(){
+"use strict";
+const $ = (s)=>document.querySelector(s);
+const DAY = 864e5;
+const LV_NAME = ["平常","注意","警戒"];
+let DATA = null, SER = {}, RANGE_DAYS = 365, charts = [];
+
+/* ---------- 小さな道具 ---------- */
+const last = (s)=>s.v[s.v.length-1];
+function back(s, days){
+  const t = s.t[s.t.length-1] - days*DAY; let i = s.t.length-1;
+  while(i>0 && s.t[i]>t) i--;
+  return s.v[i];
+}
+function mean(s, n){ const a=s.v.slice(-n); return a.reduce((x,y)=>x+y,0)/a.length; }
+function pos52(s){
+  const a=s.v.slice(-252), lo=Math.min(...a), hi=Math.max(...a);
+  return hi===lo ? 50 : Math.round((last(s)-lo)/(hi-lo)*100);
+}
+function fmt(v, dp, unit){
+  if(v==null || isNaN(v)) return "—";
+  const t = v.toLocaleString("ja-JP",{minimumFractionDigits:dp,maximumFractionDigits:dp});
+  return t + (unit||"");
+}
+const sgn = (x)=> (x>0?"+":"") ;
+function pad(n){ return String(n).padStart(2,"0"); }
+function dateLabel(ms, monthly){
+  const d=new Date(ms);
+  return monthly ? `${d.getUTCFullYear()}年${d.getUTCMonth()+1}月分` : `${d.getUTCMonth()+1}/${d.getUTCDate()}時点`;
+}
+function css(name){ return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+/* ---------- 指標の定義（判定の水準は一般的な目安。検証はしていない） ---------- */
+const IND = [
+ // 株価トレンド
+ {g:"trend", key:"n225_dev", name:"日経平均 200日線乖離", unit:"%", dp:1, chg:"abs",
+  lvl:(s)=>{const v=last(s); return v<-10?[2,"200日線を10%超下回る"]: v<0?[1,"200日線より下"]: v>15?[1,"200日線から離れすぎ（過熱気味）"]:[0,"200日線の上で通常の範囲"];}},
+ {g:"trend", key:"t1306_dev", name:"TOPIX（1306）200日線乖離", unit:"%", dp:1, chg:"abs",
+  lvl:(s)=>{const v=last(s); return v<-10?[2,"200日線を10%超下回る"]: v<0?[1,"200日線より下"]: v>15?[1,"200日線から離れすぎ（過熱気味）"]:[0,"200日線の上で通常の範囲"];}},
+ {g:"trend", key:"spx_dev", name:"S&P500 200日線乖離", unit:"%", dp:1, chg:"abs",
+  lvl:(s)=>{const v=last(s); return v<-10?[2,"200日線を10%超下回る"]: v<0?[1,"200日線より下"]: v>15?[1,"200日線から離れすぎ（過熱気味）"]:[0,"200日線の上で通常の範囲"];}},
+ {g:"trend", key:"jp_oversold", name:"日本株の売られすぎ割合", unit:"%", dp:1, chg:"abs",
+  empty:"既存の監視銘柄から算出する値。システム連携がまだなので表示待ち",
+  lvl:(s)=>{const v=last(s); return v>=40?[2,"監視銘柄の4割以上が売られすぎ（市場全体の下落局面）"]: v>=20?[1,"監視銘柄の2〜4割が売られすぎ"]:[0,"売られすぎの銘柄は少数"];}},
+ {g:"trend", key:"jp_ad_ratio", name:"騰落レシオ 日本（25日）", unit:"", dp:1, chg:"abs",
+  lvl:(s)=>{const v=last(s); return v>120?[1,"120超：上がりすぎの目安"]: v<70?[1,"70未満：売られすぎの目安"]:[0,"70〜120の通常範囲"];}},
+ {g:"trend", key:"us_ad_ratio", name:"騰落レシオ 米国（25日）", unit:"", dp:1, chg:"abs",
+  lvl:(s)=>{const v=last(s); return v>120?[1,"120超：上がりすぎの目安"]: v<70?[1,"70未満：売られすぎの目安"]:[0,"70〜120の通常範囲"];}},
+ {g:"trend", key:"jp_ad_line", name:"騰落ライン 日本", unit:"", dp:0, chg:"abs", idx:"n225",
+  lvl:(s)=>divergence(s, SER.n225)},
+ {g:"trend", key:"us_ad_line", name:"騰落ライン 米国", unit:"", dp:0, chg:"abs", idx:"spx",
+  lvl:(s)=>divergence(s, SER.spx)},
+ // リスク・信用
+ {g:"risk", key:"vix", name:"VIX", unit:"", dp:1, chg:"abs",
+  lvl:(s)=>{const v=last(s); return v>=30?[2,"30以上：不安が強い局面"]: v>=20?[1,"20〜30：やや不安定"]:[0,"20未満：落ち着いている"];}},
+ {g:"risk", key:"hyg_ief", name:"HYG÷IEF（信用の目安）", unit:"", dp:3, chg:"pct",
+  lvl:(s)=>{const d=(last(s)/mean(s,200)-1)*100; const n=`200日平均比 ${fmt(d,1,"%")}`;
+    return d<=-4?[2,n+"：ハイイールド債が大きく劣後"]: d<=-2?[1,n+"：ハイイールド債がやや劣後"]:[0,n];}},
+ // 金利・為替・流動性
+ {g:"macro", key:"tnx", name:"米10年債利回り", unit:"%", dp:2, chg:"abs",
+  lvl:(s)=>{const v=last(s); return v>=5?[2,"5%以上：高水準"]: v>=4.5?[1,"4.5%以上：やや高い"]:[0,"4.5%未満"];}},
+ {g:"macro", key:"t10y2y", name:"米2年10年スプレッド", unit:"%", dp:2, chg:"abs",
+  lvl:(s)=>{const v=last(s); return v<0?[1,"マイナス：逆イールド"]:[0,"プラス：順イールド"];}},
+ {g:"macro", key:"usdjpy", name:"ドル円", unit:"円", dp:2, chg:"pct",
+  lvl:(s)=>{const c=(last(s)/back(s,28)-1)*100; const n=`4週間で ${sgn(c)}${fmt(c,1,"%")}`;
+    return Math.abs(c)>=5?[2,n+"：急な変動"]: Math.abs(c)>=3?[1,n+"：やや大きな変動"]:[0,n];}},
+ {g:"macro", key:"us_m2_yoy", name:"米国M2 前年比", unit:"%", dp:1, chg:"abs", monthly:true,
+  lvl:(s)=>{const v=last(s); return v<0?[2,"前年割れ：流動性が縮小"]: v<3?[1,"伸びが鈍い"]:[0,"プラスで推移"];}},
+ {g:"macro", key:"jp_m2_yoy", name:"日本M2 前年比", unit:"%", dp:1, chg:"abs", monthly:true,
+  lvl:(s)=>{const v=last(s); return v<0?[2,"前年割れ：流動性が縮小"]: v<1.5?[1,"伸びが鈍い"]:[0,"プラスで推移"];}},
+ {g:"macro", key:"walcl", name:"FRB資産（兆ドル）", unit:"", dp:2, chg:"pct",
+  lvl:(s)=>{const c=(last(s)/back(s,91)-1)*100; const n=`3か月で ${sgn(c)}${fmt(c,1,"%")}`;
+    return c<-1?[1,n+"：資金供給の縮小"]:[0,n];}},
+ // 需給・相対
+ {g:"flow", key:"nt", name:"NT倍率（概算）", unit:"", dp:2, chg:"pct",
+  note:(s)=>`52週レンジの${pos52(s)}%の位置（日経平均÷1306）`},
+ {g:"flow", key:"jp_margin", name:"信用倍率（日本）", unit:"倍", dp:2, chg:"abs",
+  empty:"蓄積中の信用残データから算出する値。システム連携がまだなので表示待ち",
+  note:(s)=>`蓄積した期間のレンジの${pos52(s)}%の位置`},
+ {g:"flow", key:"wti", name:"原油（WTI）", unit:"ドル", dp:1, chg:"pct",
+  note:(s)=>`52週レンジの${pos52(s)}%の位置`},
+ {g:"flow", key:"gold", name:"金", unit:"ドル", dp:0, chg:"pct",
+  note:(s)=>`52週レンジの${pos52(s)}%の位置`},
+ {g:"flow", key:"cugold", name:"銅÷金（×1000）", unit:"", dp:3, chg:"pct",
+  note:(s)=>`景気の目安。52週レンジの${pos52(s)}%の位置`},
+];
+const GROUPS = {
+  trend:["株価トレンド","指数の位置と、市場の広がり（上がっている銘柄が多いか）"],
+  risk:["リスク・信用","不安の強さと、信用市場の様子"],
+  macro:["金利・為替・流動性","お金の量と金利の水準"],
+  flow:["需給・相対","大型株と全体の差、信用取引、商品"],
+};
+
+function divergence(s, idx){
+  const c=(last(s)-back(s,28));
+  if(!idx) return [null,`4週間で ${sgn(c)}${fmt(c,0,"")}`];
+  const ic=(last(idx)/back(idx,28)-1)*100;
+  const n=`4週間：指数 ${sgn(ic)}${fmt(ic,1,"%")}／騰落ライン ${sgn(c)}${fmt(c,0,"")}`;
+  if(ic>=1 && c<0) return [1,n+"（指数は上がるが上昇銘柄は減少：逆行）"];
+  return [0,n];
+}
+
+/* ---------- チャートの定義 ---------- */
+const CH = [
+ {g:"trend", t:"株価の200日線乖離", sub:"0が200日線。上なら上昇トレンド側", ds:[["n225_dev","日経平均"],["t1306_dev","TOPIX(1306)"],["spx_dev","S&P500"]], ref:[0], unit:"%"},
+ {g:"trend", t:"日本株の売られすぎ割合（既存の監視銘柄から算出）", sub:"売られすぎ系3個以上の銘柄の割合。点線は20%と40%", ds:[["jp_oversold","売られすぎ割合"]], ref:[20,40], unit:"%", empty:"システム連携後に表示されます"},
+ {g:"trend", t:"騰落レシオ（25日）", sub:"日本はJPX日経400、米国はS&P500の構成銘柄から自前計算。点線は70と120", ds:[["jp_ad_ratio","日本"],["us_ad_ratio","米国"]], ref:[70,120]},
+ {g:"trend", t:"騰落ライン 日本（右軸：日経平均）", sub:"毎日の「上がった銘柄数−下がった銘柄数」の累計", ds:[["jp_ad_line","騰落ライン"],["n225","日経平均","y2"]]},
+ {g:"trend", t:"騰落ライン 米国（右軸：S&P500）", sub:"毎日の「上がった銘柄数−下がった銘柄数」の累計", ds:[["us_ad_line","騰落ライン"],["spx","S&P500","y2"]]},
+ {g:"risk", t:"VIX", sub:"点線は20と30", ds:[["vix","VIX"]], ref:[20,30]},
+ {g:"risk", t:"HYG÷IEF", sub:"下がると信用市場が弱含み", ds:[["hyg_ief","HYG÷IEF"]]},
+ {g:"macro", t:"米10年債利回りと米2年10年スプレッド", sub:"スプレッドが0未満で逆イールド", ds:[["tnx","10年債利回り"],["t10y2y","2年10年スプレッド"]], ref:[0], unit:"%"},
+ {g:"macro", t:"ドル円", sub:"", ds:[["usdjpy","ドル円"]]},
+ {g:"macro", t:"日米M2 前年比", sub:"月次。公表が約1か月遅れる", ds:[["us_m2_yoy","米国"],["jp_m2_yoy","日本"]], ref:[0], unit:"%", minDays:1095},
+ {g:"macro", t:"FRB資産（兆ドル）", sub:"週次", ds:[["walcl","FRB資産"]], minDays:730},
+ {g:"flow", t:"NT倍率（概算）", sub:"日経平均÷1306。1306はTOPIX連動ETFで代用しているため概算", ds:[["nt","NT倍率"]]},
+ {g:"flow", t:"信用倍率（日本）", sub:"買い残÷売り残", ds:[["jp_margin","信用倍率"]], empty:"システム連携後に表示されます"},
+ {g:"flow", t:"原油・金", sub:"ドル", ds:[["wti","WTI原油"],["gold","金","y2"]]},
+ {g:"flow", t:"銅÷金（×1000）", sub:"上がると景気に強気、下がると弱気の目安", ds:[["cugold","銅÷金"]]},
+];
+
+/* ---------- 画面 ---------- */
+function build(){
+  const main = $("#main"); main.textContent = "";
+  // 判定
+  const rows = IND.map(rowData);
+  const cnt=[0,0,0]; let judged=0;
+  rows.forEach(r=>{ if(r.lv!=null){cnt[r.lv]++; judged++;} });
+  const sum=document.createElement("div"); sum.className="summary";
+  const p=document.createElement("p");
+  p.textContent = judged ? `判定できた${judged}指標のうち、警戒${cnt[2]}・注意${cnt[1]}・平常${cnt[0]}` : "判定できる指標がありません";
+  sum.appendChild(p);
+  const strip=document.createElement("div"); strip.className="strip";
+  rows.forEach(r=>{
+    const a=document.createElement("a"); a.href="#ind-"+r.ind.key;
+    a.className = r.lv==null?"lvn":"lv"+r.lv;
+    a.title = `${r.ind.name}：${r.lv==null?"判定なし":LV_NAME[r.lv]}`;
+    a.setAttribute("aria-label", a.title);
+    strip.appendChild(a);
+  });
+  sum.appendChild(strip);
+  const lg=document.createElement("div"); lg.className="legend";
+  lg.innerHTML='<span><i class="lv0"></i>平常</span><span><i class="lv1"></i>注意</span><span><i class="lv2"></i>警戒</span><span><i class="lvn"></i>判定なし・データなし</span>';
+  sum.appendChild(lg);
+  main.appendChild(sum);
+
+  Object.keys(GROUPS).forEach(g=>{
+    const sec=document.createElement("section");
+    const h=document.createElement("h2"); h.textContent=GROUPS[g][0]; sec.appendChild(h);
+    const l=document.createElement("p"); l.className="lead"; l.textContent=GROUPS[g][1]; sec.appendChild(l);
+    const board=document.createElement("div"); board.className="board";
+    rows.filter(r=>r.ind.g===g).forEach(r=>board.appendChild(rowEl(r)));
+    sec.appendChild(board);
+    const grid=document.createElement("div"); grid.className="charts";
+    CH.filter(c=>c.g===g).forEach(c=>grid.appendChild(cardEl(c)));
+    sec.appendChild(grid);
+    main.appendChild(sec);
+  });
+
+  main.appendChild(seasonSection());
+
+  const ft=document.createElement("footer");
+  ft.innerHTML =
+   "<p>参考情報です。売買は自己判断でお願いします。</p>"+
+   "<p>平常・注意・警戒の水準は、一般に使われる目安をそのまま置いたもので、このデッキの中では検証していません。以前の検証では、日本株の売られすぎ度と市場全体の売られすぎ割合に弱い傾向が見られましたが、出来事の数が少なく、米国ETFでは再現しませんでした。</p>"+
+   "<p>騰落ライン・騰落レシオは、現在の構成銘柄（日本：JPX日経400、米国：S&P500）の株価から自前で計算しています。東証や日経の公表値とは異なり、過去分は入れ替わりで外れた銘柄が含まれません。</p>"+
+   "<p>データ：Yahoo Finance（yfinance）、FRED、日本銀行 時系列統計データ検索サイト。</p>";
+  const fl=document.createElement("p"); fl.id="fail";
+  const bad=Object.entries(DATA.status||{}).filter(([k,v])=>v!=="ok").map(([k,v])=>`${k}（${v==="stale"?"前回の値":"なし"}）`);
+  if(bad.length){ fl.textContent="今回取得できなかった項目："+bad.join("、"); ft.appendChild(fl); }
+  const cv=DATA.cover||{};
+  const cvt=[]; if(cv.jp) cvt.push(`日本 ${cv.jp.ok}/${cv.jp.total}銘柄`); if(cv.us) cvt.push(`米国 ${cv.us.ok}/${cv.us.total}銘柄`);
+  if(cvt.length){ const c=document.createElement("p"); c.textContent="騰落の計算に使えた銘柄数："+cvt.join("、"); ft.appendChild(c); }
+  main.appendChild(ft);
+  drawCharts();
+}
+
+function rowData(ind){
+  const s=SER[ind.key]; const r={ind, s, lv:null, note:"", val:"—", chg:"", asof:""};
+  if(!s){ r.note = ind.empty || "データを取得できていません"; return r; }
+  const v=last(s); r.val = fmt(v, ind.dp, ind.unit);
+  const res = ind.lvl ? ind.lvl(s) : [null, ind.note ? ind.note(s) : ""];
+  r.lv=res[0]; r.note=res[1];
+  const prev=back(s,30);
+  if(ind.chg==="pct"){ const c=(v/prev-1)*100; r.chg=`1か月前比 ${sgn(c)}${fmt(c,1,"%")}`; }
+  else { const c=v-prev; r.chg=`1か月前比 ${sgn(c)}${fmt(c,ind.dp>1?ind.dp:(ind.unit==="%"?1:ind.dp),ind.unit==="%"?"pt":"")}`; }
+  r.asof = dateLabel(s.t[s.t.length-1], ind.monthly);
+  return r;
+}
+function rowEl(r){
+  const el=document.createElement("div"); el.className="row"; el.id="ind-"+r.ind.key;
+  const pill=document.createElement("div"); pill.className="pill "+(r.lv==null?"lvn":"lv"+r.lv);
+  pill.textContent = r.lv==null ? "—" : LV_NAME[r.lv];
+  const nm=document.createElement("div"); nm.className="nm"; nm.textContent=r.ind.name;
+  const val=document.createElement("div"); val.className="val"; val.textContent=r.val;
+  const nt=document.createElement("div"); nt.className="nt"; nt.textContent=r.note;
+  const chg=document.createElement("div"); chg.className="chg";
+  chg.textContent = r.s ? `${r.chg}・${r.asof}` : "";
+  el.append(pill, nm, val, nt, chg);
+  return el;
+}
+function cardEl(c){
+  const card=document.createElement("div"); card.className="card";
+  const h=document.createElement("h3"); h.textContent=c.t; card.appendChild(h);
+  if(c.sub){ const s=document.createElement("div"); s.className="sub"; s.textContent=c.sub; card.appendChild(s); }
+  const has=c.ds.some(d=>SER[d[0]]);
+  if(!has){
+    const e=document.createElement("div"); e.className="empty"; e.textContent=c.empty||"データを取得できていません"; card.appendChild(e);
+    return card;
+  }
+  const box=document.createElement("div"); box.className="cv";
+  const cv=document.createElement("canvas"); box.appendChild(cv); card.appendChild(box);
+  card._cfg=c; card._cv=cv;
+  return card;
+}
+
+function drawCharts(){
+  charts.forEach(c=>c.destroy()); charts=[];
+  const colors=[css("--c1"),css("--c2"),css("--c3")];
+  const ink=css("--sub"), grid=css("--grid");
+  document.querySelectorAll(".card").forEach(card=>{
+    const c=card._cfg; if(!c) return;
+    const days=Math.max(RANGE_DAYS, c.minDays||0);
+    const present=c.ds.filter(d=>SER[d[0]]);
+    const tmax=Math.max(...present.map(d=>SER[d[0]].t[SER[d[0]].t.length-1]));
+    const tmin=tmax-days*DAY;
+    const datasets=present.map((d,i)=>{
+      const s=SER[d[0]], pts=[];
+      for(let k=0;k<s.t.length;k++) if(s.t[k]>=tmin) pts.push({x:s.t[k],y:s.v[k]});
+      return {label:d[1], data:pts, borderColor:colors[i%3], backgroundColor:colors[i%3],
+        borderWidth:1.7, pointRadius:0, pointHitRadius:8, tension:0, yAxisID:d[2]||"y",
+        _monthly:!!(IND.find(x=>x.key===d[0])||{}).monthly};
+    });
+    (c.ref||[]).forEach(y=>datasets.push({label:"_ref", data:[{x:tmin,y},{x:tmax,y}], borderColor:ink,
+      borderDash:[4,4], borderWidth:1, pointRadius:0, yAxisID:"y", order:99}));
+    const hasY2=datasets.some(d=>d.yAxisID==="y2");
+    const monthlyAll=present.every(d=>(IND.find(x=>x.key===d[0])||{}).monthly);
+    charts.push(new Chart(card._cv,{
+      type:"line", data:{datasets},
+      options:{responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:"nearest",axis:"x",intersect:false},
+        plugins:{
+          legend:{display:present.length>1, labels:{color:ink, boxWidth:14, filter:(it)=>it.text!=="_ref"}},
+          tooltip:{filter:(it)=>it.dataset.label!=="_ref",
+            callbacks:{
+              title:(items)=>{const d=new Date(items[0].parsed.x); return monthlyAll?`${d.getUTCFullYear()}年${d.getUTCMonth()+1}月`:`${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())}`;},
+              label:(it)=>`${it.dataset.label}：${it.parsed.y.toLocaleString("ja-JP",{maximumFractionDigits:2})}${c.unit||""}`
+            }}},
+        scales:{
+          x:{type:"linear", min:tmin, max:tmax, grid:{color:grid}, ticks:{color:ink, maxTicksLimit:6, maxRotation:0,
+            callback:(v)=>{const d=new Date(v); return `${String(d.getUTCFullYear()).slice(2)}/${d.getUTCMonth()+1}`;}}},
+          y:{position:"left", grid:{color:grid}, ticks:{color:ink, callback:(v)=>v.toLocaleString("ja-JP")}},
+          ...(hasY2?{y2:{position:"right", grid:{drawOnChartArea:false}, ticks:{color:ink, callback:(v)=>v.toLocaleString("ja-JP")}}}:{})
+        }}
+    }));
+  });
+  document.querySelectorAll(".seasonCv").forEach(cv=>seasonChart(cv));
+}
+
+/* ---------- 季節性 ---------- */
+function seasonSection(){
+  const sec=document.createElement("section");
+  const h=document.createElement("h2"); h.textContent="季節性"; sec.appendChild(h);
+  const l=document.createElement("p"); l.className="lead"; l.textContent="月ごとの平均騰落率（直近20年の月末終値ベース）。今月は濃い色"; sec.appendChild(l);
+  const S=DATA.season||{};
+  if(!S.n225 && !S.spx){
+    const e=document.createElement("div"); e.className="card empty"; e.textContent="季節性のデータを取得できていません"; sec.appendChild(e); return sec;
+  }
+  const card=document.createElement("div"); card.className="card";
+  const box=document.createElement("div"); box.className="cv"; box.style.height="240px";
+  const cv=document.createElement("canvas"); cv.className="seasonCv"; box.appendChild(cv); card.appendChild(box);
+  const mo=new Date().getMonth();
+  const parts=[];
+  [["n225","日経平均"],["spx","S&P500"]].forEach(([k,n])=>{
+    const x=S[k]; if(x && x.avg[mo]!=null) parts.push(`${n}：平均 ${sgn(x.avg[mo])}${x.avg[mo].toFixed(1)}%、上昇した年 ${x.up[mo]}%`);
+  });
+  const note=document.createElement("p"); note.className="seasonnote"; note.textContent=`${mo+1}月の実績　`+parts.join("　／　"); card.appendChild(note);
+  const w=document.createElement("div"); w.className="warnbox";
+  w.textContent="年ごとのばらつきが大きく、平均だけでは売買の根拠になりにくい参考値です。";
+  card.appendChild(w);
+  sec.appendChild(card);
+  return sec;
+}
+function seasonChart(cv){
+  const S=DATA.season||{}; const mo=new Date().getMonth();
+  const cols=[css("--c1"),css("--c2")];
+  const alpha=(hex,a)=>{ // #rrggbb -> rgba
+    const m=/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex); if(!m) return hex;
+    return `rgba(${parseInt(m[1],16)},${parseInt(m[2],16)},${parseInt(m[3],16)},${a})`; };
+  const ds=[]; [["n225","日経平均"],["spx","S&P500"]].forEach(([k,n],i)=>{
+    if(!S[k]) return;
+    ds.push({label:n, data:S[k].avg, backgroundColor:S[k].avg.map((_,j)=>alpha(cols[i], j===mo?1:0.35))});
+  });
+  charts.push(new Chart(cv,{type:"bar", data:{labels:[...Array(12)].map((_,i)=>`${i+1}月`), datasets:ds},
+    options:{responsive:true, maintainAspectRatio:false, animation:false,
+      plugins:{legend:{labels:{color:css("--sub")}}, tooltip:{callbacks:{label:(it)=>`${it.dataset.label}：${it.parsed.y>0?"+":""}${it.parsed.y}%`}}},
+      scales:{x:{grid:{display:false}, ticks:{color:css("--sub")}}, y:{grid:{color:css("--grid")}, ticks:{color:css("--sub"), callback:(v)=>v+"%"}}}}}));
+}
+
+/* ---------- 起動 ---------- */
+function setupRange(){
+  const box=$("#range");
+  [["6か月",183],["1年",365],["3年",1095],["5年",1826]].forEach(([t,d])=>{
+    const b=document.createElement("button"); b.type="button"; b.textContent=t;
+    b.setAttribute("aria-pressed", String(d===RANGE_DAYS));
+    b.addEventListener("click",()=>{
+      RANGE_DAYS=d; box.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed","false"));
+      b.setAttribute("aria-pressed","true"); drawCharts();
+    });
+    box.appendChild(b);
+  });
+}
+async function init(){
+  setupRange();
+  try{
+    const r=await fetch("data.json?"+Date.now()); if(!r.ok) throw new Error("HTTP "+r.status);
+    DATA=await r.json();
+  }catch(e){
+    $("#updated").textContent="";
+    const m=$("#main"); m.innerHTML='<div class="empty">data.json がまだありません。GitHubの「Actions」から「地合いデータ更新」を一度実行してください。</div>';
+    return;
+  }
+  Object.entries(DATA.series||{}).forEach(([k,s])=>{ SER[k]={d:s.d, v:s.v, t:s.d.map(x=>Date.parse(x))}; });
+  $("#updated").textContent="更新："+DATA.updated;
+  build();
+  if(window.matchMedia) window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change",drawCharts);
+}
+init();
+})();
+</script>
+</body>
+</html>
