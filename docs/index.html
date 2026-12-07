@@ -139,7 +139,7 @@ const IND = [
  {g:"trend", key:"spx_dev", name:"S&P500 200日線乖離", unit:"%", dp:1, chg:"abs",
   lvl:(s)=>{const v=last(s); return v<-10?[2,"200日線を10%超下回る"]: v<0?[1,"200日線より下"]: v>15?[1,"200日線から離れすぎ（過熱気味）"]:[0,"200日線の上で通常の範囲"];}},
  {g:"trend", key:"jp_oversold", name:"日本株の売られすぎ割合", unit:"%", dp:1, chg:"abs",
-  empty:"既存の監視銘柄から算出する値。システム連携がまだなので表示待ち",
+  empty:"既存の監視銘柄から算出する値。通知システムの実行後、翌朝のデッキ更新から表示されます",
   lvl:(s)=>{const v=last(s); return v>=40?[2,"監視銘柄の4割以上が売られすぎ（市場全体の下落局面）"]: v>=20?[1,"監視銘柄の2〜4割が売られすぎ"]:[0,"売られすぎの銘柄は少数"];}},
  {g:"trend", key:"jp_ad_ratio", name:"騰落レシオ 日本（25日）", unit:"", dp:1, chg:"abs",
   lvl:(s)=>{const v=last(s); return v>120?[1,"120超：上がりすぎの目安"]: v<70?[1,"70未満：売られすぎの目安"]:[0,"70〜120の通常範囲"];}},
@@ -152,6 +152,8 @@ const IND = [
  // リスク・信用
  {g:"risk", key:"vix", name:"VIX", unit:"", dp:1, chg:"abs",
   lvl:(s)=>{const v=last(s); return v>=30?[2,"30以上：不安が強い局面"]: v>=20?[1,"20〜30：やや不安定"]:[0,"20未満：落ち着いている"];}},
+ {g:"risk", key:"vix_macd", name:"VIX MACD（12・26・9）", unit:"", dp:2, chg:"abs",
+  lvl:(s)=>vixMacdNote(s)},
  {g:"risk", key:"hyg_ief", name:"HYG÷IEF（信用の目安）", unit:"", dp:3, chg:"pct",
   lvl:(s)=>{const d=(last(s)/mean(s,200)-1)*100; const n=`200日平均比 ${fmt(d,1,"%")}`;
     return d<=-4?[2,n+"：ハイイールド債が大きく劣後"]: d<=-2?[1,n+"：ハイイールド債がやや劣後"]:[0,n];}},
@@ -174,7 +176,7 @@ const IND = [
  {g:"flow", key:"nt", name:"NT倍率（概算）", unit:"", dp:2, chg:"pct",
   note:(s)=>`52週レンジの${pos52(s)}%の位置（日経平均÷1306）`},
  {g:"flow", key:"jp_margin", name:"信用倍率（日本）", unit:"倍", dp:2, chg:"abs",
-  empty:"蓄積中の信用残データから算出する値。システム連携がまだなので表示待ち",
+  empty:"蓄積中の信用残データから算出する値。データがまだ届いていません",
   note:(s)=>`蓄積した期間のレンジの${pos52(s)}%の位置`},
  {g:"flow", key:"wti", name:"原油（WTI）", unit:"ドル", dp:1, chg:"pct",
   note:(s)=>`52週レンジの${pos52(s)}%の位置`},
@@ -190,6 +192,18 @@ const GROUPS = {
   flow:["需給・相対","大型株と全体の差、信用取引、商品"],
 };
 
+function vixMacdNote(s){
+  const sg=SER.vix_sig; if(!sg) return [null,""];
+  const above=last(s)>last(sg);
+  let t = above ? "MACDがシグナルの上（VIXの上昇に勢いがある側）" : "MACDがシグナルの下（VIXの勢いは弱い側）";
+  const ev=((DATA.events||{}).vix_cross)||[];
+  if(ev.length){
+    const e=ev[ev.length-1];
+    const days=Math.round((s.t[s.t.length-1]-Date.parse(e.d))/DAY);
+    t += `／直近：${e.t} ${Number(e.d.slice(5,7))}/${Number(e.d.slice(8,10))}（${days}日前）`;
+  }
+  return [null,t];
+}
 function divergence(s, idx){
   const c=(last(s)-back(s,28));
   if(!idx) return [null,`4週間で ${sgn(c)}${fmt(c,0,"")}`];
@@ -201,20 +215,21 @@ function divergence(s, idx){
 
 /* ---------- チャートの定義 ---------- */
 const CH = [
- {g:"trend", t:"株価の200日線乖離", sub:"0が200日線。上なら上昇トレンド側", ds:[["n225_dev","日経平均"],["t1306_dev","TOPIX(1306)"],["spx_dev","S&P500"]], ref:[0], unit:"%"},
- {g:"trend", t:"日本株の売られすぎ割合（既存の監視銘柄から算出）", sub:"売られすぎ系3個以上の銘柄の割合。点線は20%と40%", ds:[["jp_oversold","売られすぎ割合"]], ref:[20,40], unit:"%", empty:"システム連携後に表示されます"},
- {g:"trend", t:"騰落レシオ（25日）", sub:"日本はJPX日経400、米国はS&P500の構成銘柄から自前計算。点線は70と120", ds:[["jp_ad_ratio","日本"],["us_ad_ratio","米国"]], ref:[70,120]},
- {g:"trend", t:"騰落ライン 日本（右軸：日経平均）", sub:"毎日の「上がった銘柄数−下がった銘柄数」の累計", ds:[["jp_ad_line","騰落ライン"],["n225","日経平均","y2"]]},
- {g:"trend", t:"騰落ライン 米国（右軸：S&P500）", sub:"毎日の「上がった銘柄数−下がった銘柄数」の累計", ds:[["us_ad_line","騰落ライン"],["spx","S&P500","y2"]]},
- {g:"risk", t:"VIX", sub:"点線は20と30", ds:[["vix","VIX"]], ref:[20,30]},
- {g:"risk", t:"HYG÷IEF", sub:"下がると信用市場が弱含み", ds:[["hyg_ief","HYG÷IEF"]]},
- {g:"macro", t:"米10年債利回りと米2年10年スプレッド", sub:"スプレッドが0未満で逆イールド", ds:[["tnx","10年債利回り"],["t10y2y","2年10年スプレッド"]], ref:[0], unit:"%"},
- {g:"macro", t:"ドル円", sub:"", ds:[["usdjpy","ドル円"]]},
- {g:"macro", t:"日米M2 前年比", sub:"月次。公表が約1か月遅れる", ds:[["us_m2_yoy","米国"],["jp_m2_yoy","日本"]], ref:[0], unit:"%", minDays:1095},
- {g:"macro", t:"FRB資産（兆ドル）", sub:"週次", ds:[["walcl","FRB資産"]], minDays:730},
- {g:"flow", t:"NT倍率（概算）", sub:"日経平均÷1306。1306はTOPIX連動ETFで代用しているため概算", ds:[["nt","NT倍率"]]},
- {g:"flow", t:"信用倍率（日本）", sub:"監視銘柄の買い残合計÷売り残合計", ds:[["jp_margin","信用倍率"]], empty:"システム連携後に表示されます"},
- {g:"flow", t:"原油・金", sub:"ドル", ds:[["wti","WTI原油"],["gold","金","y2"]]},
+ {g:"trend", t:"株価の200日線乖離", sub:"0が200日線。上に離れすぎると過熱、下に大きく離れると売られすぎの目安。0より下は下降トレンド側", ds:[["n225_dev","日経平均"],["t1306_dev","TOPIX(1306)"],["spx_dev","S&P500"]], ref:[0], unit:"%"},
+ {g:"trend", t:"日本株の売られすぎ割合（既存の監視銘柄から算出）", sub:"売られすぎ系3個以上の銘柄の割合。上がると市場全体が売られすぎ（点線は20%と40%）。反発の目安にされるが、下落が続くこともある", ds:[["jp_oversold","売られすぎ割合"]], ref:[20,40], unit:"%", empty:"通知システムの実行後、翌朝のデッキ更新から表示されます"},
+ {g:"trend", t:"騰落レシオ（25日）", sub:"120超は上がりすぎ、70未満は売られすぎの目安（点線）。日本はJPX日経400、米国はS&P500の構成銘柄から自前計算", ds:[["jp_ad_ratio","日本"],["us_ad_ratio","米国"]], ref:[70,120]},
+ {g:"trend", t:"騰落ライン 日本（右軸：日経平均）", sub:"毎日の「上がった銘柄数−下がった銘柄数」の累計。指数が上がるのにラインが下がると、上昇が一部の銘柄に偏っている目安", ds:[["jp_ad_line","騰落ライン"],["n225","日経平均","y2"]]},
+ {g:"trend", t:"騰落ライン 米国（右軸：S&P500）", sub:"毎日の「上がった銘柄数−下がった銘柄数」の累計。指数が上がるのにラインが下がると、上昇が一部の銘柄に偏っている目安", ds:[["us_ad_line","騰落ライン"],["spx","S&P500","y2"]]},
+ {g:"risk", t:"VIX（▲GC・▼DC）", sub:"高いほど不安が強い（点線は20と30）。▲はMACDのGC、▼はDCの日。急上昇のあとに低下へ転じると、不安の山場を越えた目安", ds:[["vix","VIX"]], ref:[20,30], marks:"vix_cross"},
+ {g:"risk", t:"VIXのMACD（12・26・9）", sub:"GC（MACDがシグナルを上抜け）はVIXの上昇に勢いがつく＝不安が強まる目安。DC（下抜け）は勢いが落ちる＝不安が和らぐ目安。だましも多い", ds:[["vix_macd","MACD"],["vix_sig","シグナル"]], ref:[0], marks:"vix_cross"},
+ {g:"risk", t:"HYG÷IEF", sub:"下がると、リスクの高い社債が国債より売られている＝信用不安が強まる目安。上がると落ち着いている側", ds:[["hyg_ief","HYG÷IEF"]]},
+ {g:"macro", t:"米10年債利回りと米2年10年スプレッド", sub:"利回りが上がると株の割高感が増しやすい（5%超は警戒）。スプレッドが0未満（逆イールド）は景気後退の前触れとされるが、時期は一定しない", ds:[["tnx","10年債利回り"],["t10y2y","2年10年スプレッド"]], ref:[0], unit:"%"},
+ {g:"macro", t:"ドル円", sub:"下がる（円高）と輸出企業に逆風になりやすい。4週間で3〜5%以上の急な動きは、市場が不安定な目安", ds:[["usdjpy","ドル円"]]},
+ {g:"macro", t:"日米M2 前年比", sub:"上がると市場にお金が回りやすく、0未満は資金が縮む目安。月次で、公表が約1か月遅れる", ds:[["us_m2_yoy","米国"],["jp_m2_yoy","日本"]], ref:[0], unit:"%", minDays:1095},
+ {g:"macro", t:"FRB資産（兆ドル）", sub:"増えると資金供給が増える（緩和寄り）、減ると資金が引かれる（引き締め寄り）目安。週次", ds:[["walcl","FRB資産"]], minDays:730},
+ {g:"flow", t:"NT倍率（概算）", sub:"日経平均÷1306（TOPIX連動ETFで代用した概算）。上がると日経平均寄りの値がさ株が優勢、下がるとTOPIX全体が優勢の目安", ds:[["nt","NT倍率"]]},
+ {g:"flow", t:"信用倍率（日本）", sub:"監視銘柄の買い残合計÷売り残合計。高いと将来の売り圧力、低いと売り残が多く買い戻しが入りやすい目安", ds:[["jp_margin","信用倍率"]], empty:"データがまだ届いていません"},
+ {g:"flow", t:"原油・金", sub:"原油の急騰はコスト高、急落は景気不安のことも。金は不安が強まると買われやすい（右軸）", ds:[["wti","WTI原油"],["gold","金","y2"]]},
  {g:"flow", t:"銅÷金（×1000）", sub:"上がると景気に強気、下がると弱気の目安", ds:[["cugold","銅÷金"]]},
 ];
 
@@ -332,13 +347,22 @@ function drawCharts(){
     });
     (c.ref||[]).forEach(y=>datasets.push({label:"_ref", data:[{x:tmin,y},{x:tmax,y}], borderColor:ink,
       borderDash:[4,4], borderWidth:1, pointRadius:0, yAxisID:"y", order:99}));
+    if(c.marks){
+      const evs=((DATA.events||{})[c.marks]||[]).filter(e=>Date.parse(e.d)>=tmin);
+      const s0=SER[present[0][0]], pos=new Map(s0.d.map((d,i)=>[d,i]));
+      [["GC","GC（上抜け）",css("--alert"),0],["DC","DC（下抜け）",css("--calm"),180]].forEach(([t,lab,col,rot])=>{
+        const pts=evs.filter(e=>e.t===t && pos.has(e.d)).map(e=>({x:Date.parse(e.d), y:s0.v[pos.get(e.d)]}));
+        if(pts.length) datasets.push({label:lab, data:pts, showLine:false, pointStyle:"triangle", rotation:rot,
+          pointRadius:5, pointHoverRadius:7, borderColor:col, backgroundColor:col, yAxisID:"y", order:0});
+      });
+    }
     const hasY2=datasets.some(d=>d.yAxisID==="y2");
     const monthlyAll=present.every(d=>(IND.find(x=>x.key===d[0])||{}).monthly);
     charts.push(new Chart(card._cv,{
       type:"line", data:{datasets},
       options:{responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:"nearest",axis:"x",intersect:false},
         plugins:{
-          legend:{display:present.length>1, labels:{color:ink, boxWidth:14, filter:(it)=>it.text!=="_ref"}},
+          legend:{display:present.length>1 || !!c.marks, labels:{color:ink, boxWidth:14, filter:(it)=>it.text!=="_ref"}},
           tooltip:{filter:(it)=>it.dataset.label!=="_ref",
             callbacks:{
               title:(items)=>{const d=new Date(items[0].parsed.x); return monthlyAll?`${d.getUTCFullYear()}年${d.getUTCMonth()+1}月`:`${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())}`;},
