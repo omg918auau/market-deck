@@ -70,6 +70,33 @@ def dev200(s):
     return (s / s.rolling(200).mean() - 1) * 100
 
 
+# 日付つきの出来事（VIXのMACDのGC/DCなど）。data.json の events に入る
+EVENTS = {}
+
+
+def macd_lines(s, fast=12, slow=26, signal=9):
+    s = clean(s)
+    line = s.ewm(span=fast, adjust=False).mean() - s.ewm(span=slow, adjust=False).mean()
+    sig = line.ewm(span=signal, adjust=False).mean()
+    return line, sig
+
+
+def cross_events(line, sig, years=DAILY_YEARS):
+    """MACDがシグナルを上抜け=GC、下抜け=DC の日付を返す"""
+    d = clean(line - sig)
+    prev = d.shift(1)
+    cut = d.index.max() - pd.DateOffset(years=years)
+    ev = []
+    for t, p, x in zip(d.index, prev.values, d.values):
+        if t < cut or np.isnan(p):
+            continue
+        if p <= 0 < x:
+            ev.append({"d": t.strftime("%Y-%m-%d"), "t": "GC"})
+        elif p >= 0 > x:
+            ev.append({"d": t.strftime("%Y-%m-%d"), "t": "DC"})
+    return ev
+
+
 # ---------------------------------------------------------------- yfinance
 def yf_close(tickers, period):
     def go():
@@ -117,6 +144,15 @@ def group_market():
     put(out, "t1306_dev", lambda: (need("t1306"), pack(dev200(c["t1306"]), DAILY_YEARS, 2))[1])
     put(out, "spx_dev", lambda: (need("spx"), pack(dev200(c["spx"]), DAILY_YEARS, 2))[1])
     put(out, "vix", lambda: (need("vix"), pack(c["vix"], DAILY_YEARS, 2))[1])
+    try:
+        need("vix")
+        line, sig = macd_lines(c["vix"])
+        out["vix_macd"] = pack(line, DAILY_YEARS, 3)
+        out["vix_sig"] = pack(sig, DAILY_YEARS, 3)
+        EVENTS["vix_cross"] = cross_events(line, sig)
+        log(f"  OK  vix_macd（GC/DC {len(EVENTS['vix_cross'])}回）")
+    except Exception as e:  # noqa: BLE001
+        log(f"  NG  vix_macd: {e}")
     put(out, "tnx", lambda: (need("tnx"), pack(c["tnx"], DAILY_YEARS, 3))[1])
     put(out, "usdjpy", lambda: (need("usdjpy"), pack(c["usdjpy"], DAILY_YEARS, 2))[1])
     put(out, "hyg_ief", lambda: (need("hyg", "ief"), pack(c["hyg"] / c["ief"], DAILY_YEARS, 4))[1])
@@ -347,7 +383,7 @@ def group_external():
 
 
 # -------------------------------------------------------------------- main
-EXPECTED = ["n225", "spx", "n225_dev", "t1306_dev", "spx_dev", "vix", "tnx", "usdjpy",
+EXPECTED = ["n225", "spx", "n225_dev", "t1306_dev", "spx_dev", "vix", "vix_macd", "vix_sig", "tnx", "usdjpy",
             "hyg_ief", "nt", "wti", "gold", "cugold", "t10y2y", "us_m2_yoy", "walcl",
             "jp_m2_yoy", "jp_ad_line", "jp_ad_ratio", "us_ad_line", "us_ad_ratio"]
 OPTIONAL = ["jp_oversold", "jp_margin"]
@@ -395,10 +431,14 @@ def main():
         if k not in seas and k in old.get("season", {}):
             seas[k] = old["season"][k]
 
+    events = dict(old.get("events", {}))
+    events.update(EVENTS)
+
     jst = dt.datetime.now(dt.timezone(dt.timedelta(hours=9)))
     doc = {
         "updated": jst.strftime("%Y-%m-%d %H:%M JST"),
         "status": status,
+        "events": events,
         "cover": cover or old.get("cover", {}),
         "season": seas,
         "series": series,
