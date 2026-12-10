@@ -70,6 +70,17 @@ def dev200(s):
     return (s / s.rolling(200).mean() - 1) * 100
 
 
+def drop_spikes(s, lo=0.5, hi=2.0):
+    """1日だけ桁がずれる異常値（ETFの分割の反映ずれなど）を除く。
+    周囲5日の中央値の 0.5〜2倍 から外れた日を捨てる（株価指数・ETFでは実際には起きない動き）"""
+    s = clean(s)
+    ratio = s / s.rolling(5, center=True, min_periods=3).median()
+    bad = (ratio < lo) | (ratio > hi)
+    if bad.any():
+        log("  異常値を除外:", [d.strftime("%Y-%m-%d") for d in s.index[bad]])
+    return s[~bad]
+
+
 # 日付つきの出来事（VIXのMACDのGC/DCなど）。data.json の events に入る
 EVENTS = {}
 
@@ -132,6 +143,9 @@ def group_market():
     out = {}
     close = yf_close(list(MARKET.values()), f"{DAILY_YEARS + 2}y")
     c = {k: close[v].dropna() for k, v in MARKET.items() if v in close.columns}
+    for k in ("n225", "t1306", "spx", "hyg", "ief"):  # 株価指数・ETFだけ（VIXや商品は大きく動くので対象外）
+        if k in c and not c[k].empty:
+            c[k] = drop_spikes(c[k])
 
     def need(*keys):
         for k in keys:
@@ -156,8 +170,16 @@ def group_market():
     put(out, "tnx", lambda: (need("tnx"), pack(c["tnx"], DAILY_YEARS, 3))[1])
     put(out, "usdjpy", lambda: (need("usdjpy"), pack(c["usdjpy"], DAILY_YEARS, 2))[1])
     put(out, "hyg_ief", lambda: (need("hyg", "ief"), pack(c["hyg"] / c["ief"], DAILY_YEARS, 4))[1])
-    # NT倍率は 日経平均 ÷ 1306（TOPIX連動ETFの価格で代用した概算）
-    put(out, "nt", lambda: (need("n225", "t1306"), pack(c["n225"] / c["t1306"], DAILY_YEARS, 3))[1])
+    # NT倍率は 日経平均 ÷ TOPIX。TOPIXの代わりに 1306（TOPIX連動ETF）を使う概算。
+    # 1306は2026年4月に1口→10口の分割があり、調整後の価格は分割後の水準（TOPIXの約1/10）になる。
+    # そのため倍率が50を超える（＝10倍になっている）ときは10で割る
+    def nt_series():
+        need("n225", "t1306")
+        r = (c["n225"] / c["t1306"]).dropna()
+        if r.tail(60).median() > 50:
+            r = r / 10
+        return pack(r, DAILY_YEARS, 3)
+    put(out, "nt", nt_series)
     put(out, "wti", lambda: (need("wti"), pack(c["wti"], DAILY_YEARS, 2))[1])
     put(out, "gold", lambda: (need("gold"), pack(c["gold"], DAILY_YEARS, 1))[1])
     put(out, "cugold", lambda: (need("copper", "gold"),
