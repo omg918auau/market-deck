@@ -32,6 +32,8 @@ jobs:
 
       - name: データを取得する
         run: python fetch_data.py
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
 
       - name: 変更があれば保存する
         run: |
