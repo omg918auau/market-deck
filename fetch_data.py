@@ -109,10 +109,10 @@ def cross_events(line, sig, years=DAILY_YEARS):
 
 
 # ---------------------------------------------------------------- yfinance
-def yf_close(tickers, period):
+def yf_close(tickers, period, threads=True):
     def go():
         df = yf.download(tickers, period=period, interval="1d",
-                         auto_adjust=True, progress=False, threads=True)
+                         auto_adjust=True, progress=False, threads=threads)
         if df is None or df.empty:
             raise ValueError("yfinance: データなし")
         close = df["Close"]
@@ -143,6 +143,13 @@ def group_market():
     out = {}
     close = yf_close(list(MARKET.values()), f"{DAILY_YEARS + 2}y")
     c = {k: close[v].dropna() for k, v in MARKET.items() if v in close.columns}
+    # まとめて取ったとき、一部だけ失敗する（「database is locked」など）ことがあるので、取れなかった分は1本ずつ取り直す
+    for k in [k for k in MARKET if k not in c or c[k].empty]:
+        log(f"  取得し直し: {MARKET[k]}")
+        try:
+            c[k] = yf_close([MARKET[k]], f"{DAILY_YEARS + 2}y", threads=False).iloc[:, 0].dropna()
+        except Exception as e:  # noqa: BLE001
+            log(f"  取り直しも失敗 {MARKET[k]}: {e}")
     for k in ("n225", "t1306", "spx", "hyg", "ief"):  # 株価指数・ETFだけ（VIXや商品は大きく動くので対象外）
         if k in c and not c[k].empty:
             c[k] = drop_spikes(c[k])
