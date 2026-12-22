@@ -188,16 +188,40 @@ def group_market():
 
 
 # ------------------------------------------------------------------- FRED
+FRED_KEY = os.environ.get("FRED_API_KEY", "").strip()
+
+
 def fred(sid):
-    def go():
+    """FREDの系列を取る。APIキー（FRED_API_KEY）があればAPI、なければ従来のCSV。
+    2025年11月以降、FREDのCSVはクラウドからだと応答しないことが多く、無料のAPIキーが必要"""
+    if FRED_KEY:
+        def go_api():
+            try:
+                r = requests.get(
+                    "https://api.stlouisfed.org/fred/series/observations",
+                    params={"series_id": sid, "api_key": FRED_KEY, "file_type": "json",
+                            "observation_start": "2005-01-01"},
+                    headers=UA, timeout=60)
+                r.raise_for_status()
+                obs = r.json()["observations"]
+            except Exception as e:  # noqa: BLE001
+                # エラー文にキーが入らないようにする（公開リポジトリのログに残るため）
+                raise RuntimeError(f"FRED API {sid}: {type(e).__name__} " + str(e).replace(FRED_KEY, "***")) from None
+            s = pd.Series(pd.to_numeric([o["value"] for o in obs], errors="coerce"),
+                          index=pd.to_datetime([o["date"] for o in obs]))
+            return s.dropna()
+        return retry(go_api)
+
+    def go_csv():
         r = requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv",
-                         params={"id": sid}, headers=UA, timeout=60)
+                         params={"id": sid}, headers=UA, timeout=25)
         r.raise_for_status()
         df = pd.read_csv(io.StringIO(r.text))
         d = pd.to_datetime(df.iloc[:, 0])
         v = pd.to_numeric(df.iloc[:, 1], errors="coerce")
         return pd.Series(v.values, index=d).dropna()
-    return retry(go)
+    log("  （FRED_API_KEY が未設定のため、CSVで取得を試みます。タイムアウトする場合はAPIキーを設定してください）")
+    return retry(go_csv, tries=2, wait=3)
 
 
 def group_fred():
