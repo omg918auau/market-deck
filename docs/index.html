@@ -81,6 +81,13 @@ footer{font-size:12.5px;color:var(--sub);border-top:1px solid var(--line);paddin
 footer p{margin:0 0 6px}
 #fail{color:var(--alert)}
 .empty{padding:40px 16px;text-align:center;color:var(--sub)}
+.lock{max-width:360px;margin:48px auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:22px 20px;display:flex;flex-direction:column;gap:12px}
+.lock h2{margin:0;font-size:17px}
+.lock input[type=password]{font:inherit;font-size:16px;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--ink)}
+.lock label{font-size:13px;color:var(--sub)}
+.lock button{font:inherit;padding:9px;border:0;border-radius:6px;background:var(--c1);color:#fff;cursor:pointer}
+@media (prefers-color-scheme: dark){.lock button{color:#0F1620}}
+.lockmsg{margin:0;min-height:1.4em;font-size:13px;color:var(--alert)}
 @media (prefers-reduced-motion: reduce){*{scroll-behavior:auto!important}}
 </style>
 </head>
@@ -103,6 +110,7 @@ const $ = (s)=>document.querySelector(s);
 const DAY = 864e5;
 const LV_NAME = ["平常","注意","警戒"];
 let DATA = null, SER = {}, RANGE_DAYS = 365, charts = [];
+const PW_KEY = "deck_pw_v1";
 
 /* ---------- 小さな道具 ---------- */
 const last = (s)=>s.v[s.v.length-1];
@@ -432,14 +440,68 @@ function setupRange(){
     box.appendChild(b);
   });
 }
+/* ---------- データの読み込み（パスワード保護にも対応） ---------- */
+async function decryptDoc(enc, password){
+  const b64=(t)=>Uint8Array.from(atob(t),(c)=>c.charCodeAt(0));
+  const km=await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+  const key=await crypto.subtle.deriveKey({name:"PBKDF2", salt:b64(enc.salt), iterations:enc.iter, hash:"SHA-256"},
+    km, {name:"AES-GCM", length:256}, false, ["decrypt"]);
+  const pt=await crypto.subtle.decrypt({name:"AES-GCM", iv:b64(enc.iv)}, key, b64(enc.ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+function unlockUI(enc){
+  return new Promise((resolve)=>{
+    const m=$("#main"); m.textContent="";
+    $("#updated").textContent="パスワードで保護されています";
+    $("#range").style.display="none";  // ロック中は期間ボタンを隠す
+    const box=document.createElement("div"); box.className="lock";
+    const h=document.createElement("h2"); h.textContent="パスワードを入力";
+    const inp=document.createElement("input"); inp.type="password"; inp.autocomplete="current-password";
+    inp.setAttribute("aria-label","パスワード");
+    const lab=document.createElement("label"); const cb=document.createElement("input"); cb.type="checkbox";
+    lab.append(cb," このブラウザでは次回から入力しない");
+    const btn=document.createElement("button"); btn.type="button"; btn.textContent="開く";
+    const msg=document.createElement("p"); msg.className="lockmsg"; msg.setAttribute("role","alert");
+    async function go(){
+      msg.textContent="確認中…";
+      try{
+        const d=await decryptDoc(enc, inp.value);
+        if(cb.checked){ try{ localStorage.setItem(PW_KEY, inp.value); }catch(e){} }
+        $("#range").style.display="";
+        resolve(d);
+      }catch(e){ msg.textContent="パスワードが違うか、データを読み込めませんでした。"; }
+    }
+    btn.addEventListener("click", go);
+    inp.addEventListener("keydown",(e)=>{ if(e.key==="Enter") go(); });
+    box.append(h, inp, lab, btn, msg); m.appendChild(box); inp.focus();
+  });
+}
+async function loadData(){
+  let r=await fetch("data.enc.json?"+Date.now());
+  if(r.ok){
+    const enc=await r.json();
+    if(!(window.crypto && crypto.subtle)) throw new Error("このブラウザは暗号化に対応していません（https のページで開いてください）");
+    let saved=null; try{ saved=localStorage.getItem(PW_KEY); }catch(e){}
+    if(saved){
+      try{ return await decryptDoc(enc, saved); }
+      catch(e){ try{ localStorage.removeItem(PW_KEY); }catch(_){} }
+    }
+    return await unlockUI(enc);
+  }
+  r=await fetch("data.json?"+Date.now()); if(!r.ok) throw new Error("HTTP "+r.status);
+  return await r.json();
+}
+
 async function init(){
   setupRange();
   try{
-    const r=await fetch("data.json?"+Date.now()); if(!r.ok) throw new Error("HTTP "+r.status);
-    DATA=await r.json();
+    DATA=await loadData();
   }catch(e){
     $("#updated").textContent="";
-    const m=$("#main"); m.innerHTML='<div class="empty">data.json がまだありません。GitHubの「Actions」から「地合いデータ更新」を一度実行してください。</div>';
+    const m=$("#main"); m.textContent="";
+    const d=document.createElement("div"); d.className="empty";
+    d.textContent="データを読み込めません（"+(e&&e.message?e.message:"不明なエラー")+"）。GitHubの「Actions」から「地合いデータ更新」を一度実行してください。";
+    m.appendChild(d);
     return;
   }
   Object.entries(DATA.series||{}).forEach(([k,s])=>{ SER[k]={d:s.d, v:s.v, t:s.d.map(x=>Date.parse(x))}; });
