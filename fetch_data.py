@@ -9,6 +9,7 @@
 一部の取得に失敗しても、取れた分だけで data.json を作る。
 失敗した項目は前回の値を引き継ぎ、status に記録する。
 """
+import base64
 import io
 import json
 import os
@@ -24,6 +25,9 @@ import yfinance as yf
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(ROOT, "docs", "data.json")
+ENC = os.path.join(ROOT, "docs", "data.enc.json")
+PASSWORD = os.environ.get("DECK_PASSWORD", "")  # 設定されていれば、データを暗号化して公開する
+PBKDF2_ITER = 600_000
 UA = {"User-Agent": "Mozilla/5.0 (market-deck)"}
 DAILY_YEARS = 5
 MONTHLY_YEARS = 15
@@ -435,6 +439,67 @@ def group_external():
     return out
 
 
+# ----------------------------------------------------------- 暗号化（パスワード保護）
+def _b64(b: bytes) -> str:
+    return base64.b64encode(b).decode("ascii")
+
+
+def _derive_key(password: str, salt: bytes, iterations: int) -> bytes:
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+    return PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt,
+                      iterations=iterations).derive(password.encode("utf-8"))
+
+
+def encrypt_text(text: str, password: str) -> dict:
+    """AES-256-GCM で暗号化する。鍵はパスワードから PBKDF2-SHA256 で作る（ブラウザ側の復号と同じ方式）"""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    salt, iv = os.urandom(16), os.urandom(12)
+    ct = AESGCM(_derive_key(password, salt, PBKDF2_ITER)).encrypt(iv, text.encode("utf-8"), None)
+    return {"v": 1, "iter": PBKDF2_ITER, "salt": _b64(salt), "iv": _b64(iv), "ct": _b64(ct)}
+
+
+def decrypt_obj(obj: dict, password: str) -> str:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    key = _derive_key(password, base64.b64decode(obj["salt"]), int(obj["iter"]))
+    return AESGCM(key).decrypt(base64.b64decode(obj["iv"]), base64.b64decode(obj["ct"]), None).decode("utf-8")
+
+
+def load_old() -> dict:
+    """前回のデータ（取れなかった項目を引き継ぐため）。平文がなければ、暗号化ファイルを復号して読む"""
+    try:
+        with open(OUT, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:  # noqa: BLE001
+        pass
+    if PASSWORD and os.path.exists(ENC):
+        try:
+            with open(ENC, encoding="utf-8") as f:
+                return json.loads(decrypt_obj(json.load(f), PASSWORD))
+        except Exception as e:  # noqa: BLE001
+            log(f"  前回の暗号化データを読めませんでした（パスワードを変えた場合は正常）: {type(e).__name__}")
+    return {}
+
+
+def write_doc(doc: dict):
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    text = json.dumps(doc, ensure_ascii=False, separators=(",", ":"))
+    if PASSWORD:
+        if len(PASSWORD) < 12:
+            log("  ★ DECK_PASSWORD が短いです。暗号化ファイルは公開されるので、12文字以上のパスワードにしてください")
+        with open(ENC, "w", encoding="utf-8") as f:
+            json.dump(encrypt_text(text, PASSWORD), f, separators=(",", ":"))
+        if os.path.exists(OUT):
+            os.remove(OUT)  # 平文を残さない
+        log("  暗号化して docs/data.enc.json に保存しました（平文の docs/data.json は作りません）")
+    else:
+        with open(OUT, "w", encoding="utf-8") as f:
+            f.write(text)
+        if os.path.exists(ENC):
+            os.remove(ENC)
+        log("  DECK_PASSWORD が未設定のため、平文の docs/data.json に保存しました")
+
+
 # -------------------------------------------------------------------- main
 EXPECTED = ["n225", "spx", "n225_dev", "t1306_dev", "spx_dev", "vix", "vix_macd", "vix_sig", "tnx", "usdjpy",
             "hyg_ief", "nt", "wti", "gold", "cugold", "t10y2y", "us_m2_yoy", "walcl",
@@ -443,11 +508,7 @@ OPTIONAL = ["jp_oversold", "jp_margin"]
 
 
 def main():
-    try:
-        with open(OUT, encoding="utf-8") as f:
-            old = json.load(f)
-    except Exception:  # noqa: BLE001
-        old = {}
+    old = load_old()
     old_series = old.get("series", {})
 
     series = {}
@@ -496,9 +557,7 @@ def main():
         "season": seas,
         "series": series,
     }
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    with open(OUT, "w", encoding="utf-8") as f:
-        json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
+    write_doc(doc)
 
     ok = sum(1 for v in status.values() if v == "ok")
     bad = [k for k, v in status.items() if v != "ok"]
