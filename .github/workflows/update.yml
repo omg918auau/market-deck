@@ -25,7 +25,7 @@ jobs:
           python-version: "3.11"
 
       - name: ライブラリを入れる
-        run: pip install yfinance pandas numpy requests lxml
+        run: pip install yfinance pandas numpy requests lxml cryptography
 
       - name: データ用フォルダを作る
         run: mkdir -p data/external docs
@@ -34,6 +34,7 @@ jobs:
         run: python fetch_data.py
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          DECK_PASSWORD: ${{ secrets.DECK_PASSWORD }}
 
       - name: 変更があれば保存する
         run: |
